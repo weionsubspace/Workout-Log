@@ -126,14 +126,15 @@ class WorkoutRepository(private val db: WorkoutDatabase, private val context: Co
     suspend fun changeTimer(action: String) = db.withTransaction {
         val timer = dao.timer() ?: return@withTransaction
         val remaining = remaining(timer)
+        val currentBoot = bootCount()
         when (action) {
             "skip" -> dao.clearTimer()
             "pause" -> dao.putTimer(timer.copy(pausedSeconds = if (timer.pausedSeconds == null) remaining else null,
-                deadlineElapsedMs = SystemClock.elapsedRealtime() + remaining * 1000L))
+                deadlineElapsedMs = SystemClock.elapsedRealtime() + remaining * 1000L, bootCount = currentBoot))
             else -> {
                 val seconds = (remaining + if (action == "plus") 15 else -15).coerceIn(0, 1859)
                 dao.putTimer(timer.copy(deadlineElapsedMs = SystemClock.elapsedRealtime() + seconds * 1000L,
-                    pausedSeconds = if (timer.pausedSeconds != null) seconds else null))
+                    pausedSeconds = if (timer.pausedSeconds != null) seconds else null, bootCount = currentBoot))
             }
         }
     }

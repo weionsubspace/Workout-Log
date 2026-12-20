@@ -39,7 +39,9 @@ The application requests no internet permission and disables Android system clou
 
 Room stores individual exercise occurrences and sets. Weight uses kilograms internally, and distance uses meters. Unit conversion happens at the UI boundary. Backup import validates references, ordering, exercise fields, and completion timestamps before a transactional replacement. A pending preference row preserves the restored unit if its DataStore write fails.
 
-Tests cover unit conversion, movement-kind validation, routine snapshot isolation, duplicate active sessions, field edit merging, delete/add/undo ordering, completion, backup validation, preference-write failure, and database reopen. Live device testing remains separate from these tests.
+Screen and routine-draft state use SavedStateHandle so asynchronous saves update the current Activity after recreation. Restore cannot be dismissed once replacement is accepted; a failed replacement returns to its preview.
+
+Tests cover unit conversion, movement-kind validation, routine snapshot isolation, duplicate active sessions, field edit merging, delete/add/undo ordering, completion, backup validation, preference-write failure, database reopen, common weight selections, clock adjustments, rebooted timers, Activity recreation during saves, and restore cancellation/rollback. Live device testing remains separate from these tests.
 
 [Implementation contract](docs/implementation-contract.md) records the approved behavior and milestone sequence. [Verification](docs/verification.md) records test results and device-test limitations. [Build plan](docs/build-plan.md) records the current verification scope. [Decision log](docs/decisions.tsv) records implementation decisions and evidence.
 

@@ -72,7 +72,7 @@ object BackupCodec {
         require(b.routineSets.all { it.routineExerciseId in routineEx && it.orderIndex >= 0 && it.values.valid(routineKinds.getValue(it.routineExerciseId)) })
         require(b.workouts.count { it.status == "ACTIVE" } <= 1) { "More than one active workout." }
         require(b.workouts.all { it.title.isNotBlank() && it.title.length <= 80 && it.startTime > 0 &&
-            ((it.status == "ACTIVE" && it.endTime == null) || (it.status == "COMPLETED" && (it.endTime ?: 0) >= it.startTime)) &&
+            ((it.status == "ACTIVE" && it.endTime == null) || (it.status == "COMPLETED" && (it.endTime ?: 0) > 0)) &&
             (it.workoutRpe == null || it.workoutRpe in 1..10) })
         require(b.workoutExercises.all { it.workoutId in workouts && it.exerciseId in exercises && it.name.isNotBlank() && it.restSeconds in 0..1859 && it.orderIndex >= 0 && (it.exerciseRpe == null || it.exerciseRpe in 1..10) })
         val kinds = b.workoutExercises.associate { it.id to it.kind }
@@ -82,9 +82,9 @@ object BackupCodec {
         require(b.workoutSets.all { set ->
             val workout = sessions.getValue(occurrences.getValue(set.workoutExerciseId).workoutId)
             (workout.status != "COMPLETED" || set.completed) &&
-                if (set.completed) set.completedAt!! >= workout.startTime && (workout.endTime == null || set.completedAt <= workout.endTime)
+                if (set.completed) (set.completedAt ?: 0) > 0
                 else set.completedAt == null
-        }) { "Set completion timestamps do not match their workout." }
+        }) { "Invalid set completion state or timestamp." }
         require(b.routines.all { r -> b.routineExercises.any { it.routineId == r.id } } &&
             b.routineExercises.all { ex -> b.routineSets.any { it.routineExerciseId == ex.id } }) { "Routine has no target sets." }
         require(b.workouts.filter { it.status == "COMPLETED" }.all { w ->

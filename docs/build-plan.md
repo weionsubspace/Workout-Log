@@ -11,6 +11,8 @@ The first milestone is verified when the app builds and tests demonstrate routin
 
 The final build passed all 12 tests and Android lint with no errors. The APK contains all 302 exercises and 906 frames. See [verification](verification.md) for evidence and device-test limitations. The independent audit's two UI findings were fixed and rechecked, and the current APK was rebuilt successfully.
 
+The subsequent full code review identified five more defects. Those corrections now pass 22 tests, including simulated Activity recreation, restore state transitions and rollback, wall-clock adjustments, and rebooted rest timers. The rebuilt APK and lint checks pass. See the verification report for the current evidence.
+
 The remaining work has one UI implementation owner and one independent read-only data reviewer. The parent owns repositories, tests, build configuration, integration, and final verification. No agent writes another owner's files.
 
 The architecture is already specified in the updated project documents. A second design arena is skipped for filling the fixed UI interfaces. The independent review can reopen the design if it finds a correctness defect.

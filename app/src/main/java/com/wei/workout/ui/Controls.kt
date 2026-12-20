@@ -21,12 +21,18 @@ import com.wei.workout.domain.*
 import kotlin.math.roundToInt
 
 data class NumericRequest(val title: String, val value: Double, val min: Double, val max: Double,
-    val step: Double, val apply: (Double) -> Unit)
+    val step: Double, val apply: (Double) -> Unit) {
+    fun values(): List<Double> =
+        (List(((max - min) / step).toInt() + 1) { min + it * step } + value).distinct().sorted()
+
+    companion object {
+        fun weight(value: Double, unit: WeightUnit, assistance: Boolean = false, apply: (Double) -> Unit) =
+            NumericRequest("${if (assistance) "Assistance" else "Weight"} (${unit.label})", value, 0.0, maxOf(1000.0, value), 0.25, apply)
+    }
+}
 
 @Composable fun NumericDialog(request: NumericRequest, dismiss: () -> Unit) {
-    val values = remember(request) {
-        (List(((request.max - request.min) / request.step).toInt() + 1) { request.min + it * request.step } + request.value).distinct().sorted()
-    }
+    val values = remember(request) { request.values() }
     var index by remember(request) { mutableIntStateOf(values.indexOf(request.value)) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(request.title) },
         text = { Wheel(values.map(::displayNumber), index, request.title) { index = it } },
@@ -74,7 +80,7 @@ data class NumericRequest(val title: String, val value: Double, val min: Double,
         if (kind == MovementKind.WEIGHT_REPS || kind == MovementKind.ASSISTED_BODYWEIGHT) {
             val displayed = unit.fromKg(values.weightKg ?: 0.0)
             OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp), onClick = {
-                request = NumericRequest("${if (kind == MovementKind.ASSISTED_BODYWEIGHT) "Assistance" else "Weight"} (${unit.label})", displayed, 0.0, maxOf(1000.0, displayed), if (unit == WeightUnit.LB) 2.5 else 1.25) {
+                request = NumericRequest.weight(displayed, unit, kind == MovementKind.ASSISTED_BODYWEIGHT) {
                     onChange(values.copy(weightKg = if (it == displayed) values.weightKg else unit.toKg(it)))
                 }
             }) { Text("${displayNumber(displayed)} ${unit.label}") }

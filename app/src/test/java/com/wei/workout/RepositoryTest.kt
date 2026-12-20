@@ -1,6 +1,7 @@
 package com.wei.workout
 
 import android.content.Context
+import android.provider.Settings
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.wei.workout.data.*
@@ -93,10 +94,66 @@ class RepositoryTest {
         val invalid = listOf(
             backup.copy(workoutSets = backup.workoutSets.map { it.copy(completed = false, completedAt = null) }),
             backup.copy(workoutSets = backup.workoutSets.map { it.copy(completedAt = -1L) }),
+            backup.copy(workoutSets = backup.workoutSets.map { it.copy(completedAt = 0L) }),
+            backup.copy(workouts = backup.workouts.map { it.copy(endTime = -1L) }),
+            backup.copy(workouts = backup.workouts.map { it.copy(endTime = 0L) }),
             backup.copy(workoutSets = backup.workoutSets.map { it.copy(orderIndex = Int.MAX_VALUE) }),
             backup.copy(workoutSets = backup.workoutSets + backup.workoutSets.first().copy(id = "duplicate-order")),
         )
         invalid.forEach { assertTrue(runCatching { BackupCodec.validate(it, originals) }.isFailure) }
+    }
+    @Test fun backupRoundTripsAWorkoutAcrossBackwardWallClockAdjustment() = runBlocking {
+        val (id, set) = session()
+        val beforeClockAdjustment = db.dao().workout(id)!!.copy(startTime = System.currentTimeMillis() + 3_600_000L)
+        db.dao().putWorkout(beforeClockAdjustment)
+        repo.completeSet(set.id, true)
+        repo.finish(id)
+        val backup = repo.backup()
+        assertTrue(backup.workouts.single().endTime!! < beforeClockAdjustment.startTime)
+        assertTrue(backup.workoutSets.single().completedAt!! < beforeClockAdjustment.startTime)
+        val decoded = repo.decodeBackup(BackupCodec.encode(backup))
+        repo.restore(decoded)
+        assertEquals(backup.workouts, db.dao().workouts())
+        assertEquals(backup.workoutSets, db.dao().workoutSets())
+    }
+    @Test fun backupPreservesASetTimestampLaterThanFinishAfterClockAdjustment() = runBlocking {
+        val (id, set) = session()
+        repo.completeSet(set.id, true)
+        val completedBeforeClockAdjustment = db.dao().set(set.id)!!.copy(completedAt = System.currentTimeMillis() + 3_600_000L)
+        db.dao().putSet(completedBeforeClockAdjustment)
+        repo.finish(id)
+        val backup = repo.backup()
+        assertTrue(completedBeforeClockAdjustment.completedAt!! > backup.workouts.single().endTime!!)
+        assertEquals(backup, repo.decodeBackup(BackupCodec.encode(backup)))
+    }
+    @Test fun extendingRestAfterRebootStartsANewCountdown() = runBlocking {
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1)
+        val (_, set) = session()
+        repo.completeSet(set.id, true)
+        assertEquals(90, repo.remaining(db.dao().timer()!!))
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 2)
+        assertEquals(0, repo.remaining(db.dao().timer()!!))
+        repo.changeTimer("plus")
+        assertEquals(15, repo.remaining(db.dao().timer()!!))
+        repo.changeTimer("pause")
+        assertEquals(15, db.dao().timer()!!.pausedSeconds)
+        repo.changeTimer("plus")
+        assertEquals(30, repo.remaining(db.dao().timer()!!))
+        repo.changeTimer("pause")
+        assertNull(db.dao().timer()!!.pausedSeconds)
+        assertEquals(30, repo.remaining(db.dao().timer()!!))
+    }
+    @Test fun pausedTimerCanResumeAfterRebootWithoutRevivingOldDeadline() = runBlocking {
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1)
+        val (_, set) = session()
+        repo.completeSet(set.id, true)
+        repo.changeTimer("pause")
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 2)
+        repo.changeTimer("pause")
+        assertNull(db.dao().timer()!!.pausedSeconds)
+        assertEquals(0, repo.remaining(db.dao().timer()!!))
+        repo.changeTimer("plus")
+        assertEquals(15, repo.remaining(db.dao().timer()!!))
     }
     @Test fun preferenceFailureDoesNotPartiallyFailRestore() = runBlocking {
         val (id, set) = session(); repo.completeSet(set.id, true); repo.finish(id)

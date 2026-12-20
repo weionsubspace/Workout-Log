@@ -18,11 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wei.workout.data.*
 import com.wei.workout.domain.*
 import kotlinx.coroutines.delay
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.ZoneId
@@ -33,32 +33,32 @@ import java.time.format.DateTimeFormatter
     val data by vm.data.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val undo by vm.undo.collectAsStateWithLifecycle()
-    val restore by vm.restorePreview.collectAsStateWithLifecycle()
+    val restore by vm.restoreState.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    var screen by rememberSaveable { mutableStateOf("Workout") }
+    val screen by vm.screen.collectAsStateWithLifecycle()
     var bankReturn by rememberSaveable { mutableStateOf("Logger") }
     var detailReturn by rememberSaveable { mutableStateOf("Bank") }
     var detailId by rememberSaveable { mutableStateOf("") }
     var historyId by rememberSaveable { mutableStateOf("") }
-    var draftText by rememberSaveable { mutableStateOf("") }
+    val draftText by vm.routineDraftText.collectAsStateWithLifecycle()
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmDraft by remember { mutableStateOf(false) }
     var errorShown by remember { mutableStateOf<String?>(null) }
     val snack = remember { SnackbarHostState() }
     val screenState = rememberSaveableStateHolder()
     val draft = remember(draftText) { draftText.takeIf { it.isNotBlank() }?.let { Json.decodeFromString<RoutineDraft>(it) } }
-    fun setDraft(next: RoutineDraft) { draftText = Json.encodeToString(next) }
-    fun openBank(caller: String) { bankReturn = caller; screen = "Bank" }
-    fun openDetail(id: String, caller: String) { detailId = id; detailReturn = caller; screen = "Guide" }
+    fun setDraft(next: RoutineDraft) { vm.setRoutineDraft(next) }
+    fun openBank(caller: String) { bankReturn = caller; vm.navigate("Bank") }
+    fun openDetail(id: String, caller: String) { detailId = id; detailReturn = caller; vm.navigate("Guide") }
     fun back() {
         when (screen) {
-            "Guide" -> screen = detailReturn
-            "Custom" -> screen = "Bank"
-            "Bank" -> screen = bankReturn
+            "Guide" -> vm.navigate(detailReturn)
+            "Custom" -> vm.navigate("Bank")
+            "Bank" -> vm.navigate(bankReturn)
             "Routine" -> confirmDraft = true
-            "Finish" -> screen = "Logger"
-            "History" -> screen = "Progress"
-            else -> screen = "Workout"
+            "Finish" -> vm.navigate("Logger")
+            "History" -> vm.navigate("Progress")
+            else -> vm.navigate("Workout")
         }
     }
     BackHandler(screen !in listOf("Workout", "Plans", "Progress")) { back() }
@@ -75,18 +75,18 @@ import java.time.format.DateTimeFormatter
             TopAppBar(title = { Text(when (screen) { "Bank" -> "Exercise bank"; "Logger" -> data.active?.workout?.title ?: "Workout"; "Guide" -> "Exercise guide"; "Routine" -> "Edit routine"; else -> screen }) },
                 navigationIcon = { if (screen !in listOf("Workout", "Plans", "Progress")) IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
                 actions = {
-                    if (screen in listOf("Workout", "Plans", "Progress")) IconButton(onClick = { screen = "Settings" }) { Icon(Icons.Outlined.Settings, "Settings") }
+                    if (screen in listOf("Workout", "Plans", "Progress")) IconButton(onClick = { vm.navigate("Settings") }) { Icon(Icons.Outlined.Settings, "Settings") }
                     if (screen == "Logger" && data.active != null) {
                         TextButton(onClick = { confirmDiscard = true }) { Text("Discard") }
-                        TextButton(onClick = { screen = "Finish" }) { Text("Finish") }
+                        TextButton(onClick = { vm.navigate("Finish") }) { Text("Finish") }
                     }
                 })
         }, bottomBar = {
             if (screen in listOf("Workout", "Plans", "Progress")) Column {
-                if (data.active != null) FilledTonalButton(onClick = { screen = "Logger" }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("Resume ${data.active!!.workout.title}") }
+                if (data.active != null) FilledTonalButton(onClick = { vm.navigate("Logger") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("Resume ${data.active!!.workout.title}") }
                 NavigationBar {
                     listOf("Workout" to Icons.Outlined.FitnessCenter, "Plans" to Icons.Outlined.CalendarMonth, "Progress" to Icons.Outlined.BarChart).forEach { (name, icon) ->
-                        NavigationBarItem(selected = screen == name, onClick = { screen = name }, icon = { Icon(icon, null) }, label = { Text(name) })
+                        NavigationBarItem(selected = screen == name, onClick = { vm.navigate(name) }, icon = { Icon(icon, null) }, label = { Text(name) })
                     }
                 }
             }
@@ -94,26 +94,30 @@ import java.time.format.DateTimeFormatter
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (!data.ready) Column(Modifier.padding(24.dp)) { CircularProgressIndicator(); Text("Loading your exercise bank…") }
                 else screenState.SaveableStateProvider(screen) { when (screen) {
-                    "Workout" -> Home(data, start = { vm.start(it) { screen = "Logger" } }, bank = { openBank("Workout") })
-                    "Plans" -> RoutineList(data, create = { setDraft(RoutineDraft()); screen = "Routine" }, edit = { routine ->
+                    "Workout" -> Home(data, start = { vm.start(it) }, bank = { openBank("Workout") })
+                    "Plans" -> RoutineList(data, create = { setDraft(RoutineDraft()); vm.navigate("Routine") }, edit = { routine ->
                         setDraft(RoutineDraft(routine.routine.id, routine.routine.title, routine.exercises.sortedBy { it.exercise.orderIndex }.map { entry ->
                             DraftExercise(entry.exercise.id, data.exercises.first { it.id == entry.exercise.exerciseId }, entry.exercise.restSeconds, entry.sets.sortedBy { it.orderIndex }.map { it.values })
-                        })); screen = "Routine"
-                    }, start = { vm.start(it) { screen = "Logger" } })
-                    "Routine" -> draft?.let { RoutineEditor(it, data.unit, ::setDraft, { openBank("Routine") }, { vm.saveRoutine(it) { draftText = ""; screen = "Plans" } }, busy) }
+                        })); vm.navigate("Routine")
+                    }, start = { vm.start(it) })
+                    "Routine" -> draft?.let { RoutineEditor(it, data.unit, ::setDraft, { openBank("Routine") }, { vm.saveRoutine(it) }, busy) }
                     "Bank" -> ExerciseBank(data.exercises, guide = { openDetail(it, "Bank") }, add = { ex ->
                         when (bankReturn) {
-                            "Routine" -> { draft?.let { setDraft(it.copy(exercises = it.exercises + DraftExercise(exercise = ex))) }; screen = "Routine" }
-                            "Logger" -> { vm.addExercise(ex.id); screen = "Logger" }
+                            "Routine" -> { draft?.let { setDraft(it.copy(exercises = it.exercises + DraftExercise(exercise = ex))) }; vm.navigate("Routine") }
+                            "Logger" -> { vm.addExercise(ex.id); vm.navigate("Logger") }
                             else -> openDetail(ex.id, "Bank")
                         }
-                    }, create = { screenState.removeState("Custom"); screen = "Custom" }, canAdd = bankReturn in listOf("Routine", "Logger"))
+                    }, create = { screenState.removeState("Custom"); vm.navigate("Custom") }, canAdd = bankReturn in listOf("Routine", "Logger"))
                     "Guide" -> data.exercises.firstOrNull { it.id == detailId }?.let { ExerciseGuide(it) }
-                    "Custom" -> CustomExerciseForm(busy) { name, muscle, equipment, kind, notes -> vm.custom(name, muscle, equipment, kind, notes) { screen = "Bank" } }
+                    "Custom" -> CustomExerciseForm(busy) { name, muscle, equipment, kind, notes -> vm.custom(name, muscle, equipment, kind, notes) }
                     "Logger" -> data.active?.let { Logger(it, data, vm, { openBank("Logger") }, { openDetail(it, "Logger") }) }
                         ?: Text("No active workout. Start one from Workout.", Modifier.padding(24.dp))
-                    "Finish" -> data.active?.let { Finish(it, data.unit, vm, { screen = "Logger" }, { vm.finish(it.workout.id) { screen = "Progress" } }, busy) }
-                    "Progress" -> HistoryList(data) { historyId = it; screen = "History" }
+                    "Finish" -> data.active?.let { Finish(it, data.unit, vm, { vm.navigate("Logger") }, { vm.finish(it.workout.id) }, busy) }
+                        ?: Column(Modifier.padding(24.dp)) {
+                            Text("There is no active workout to finish.")
+                            TextButton(onClick = { vm.navigate("Progress") }) { Text("View workout history") }
+                        }
+                    "Progress" -> HistoryList(data) { historyId = it; vm.navigate("History") }
                     "History" -> data.workouts.firstOrNull { it.workout.id == historyId }?.let { WorkoutHistory(it, data.unit) }
                     "Settings" -> SettingsScreen(data.unit, vm::setUnit, { export.launch("workout-backup.json") }, { import.launch(arrayOf("application/json", "text/plain")) })
                 } }
@@ -121,12 +125,28 @@ import java.time.format.DateTimeFormatter
         }
         errorShown?.let { AlertDialog(onDismissRequest = { errorShown = null }, title = { Text("Workout") }, text = { Text(it) }, confirmButton = { TextButton(onClick = { errorShown = null }) { Text("OK") } }) }
         if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false }, title = { Text("Discard this workout?") }, text = { Text("Its sets and rest timer will be removed. Completed history is kept.") },
-            confirmButton = { TextButton(onClick = { data.active?.let { vm.discard(it.workout.id) { screen = "Workout" } }; confirmDiscard = false }) { Text("Discard") } }, dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep workout") } })
+            confirmButton = { TextButton(onClick = { data.active?.let { vm.discard(it.workout.id) }; confirmDiscard = false }) { Text("Discard") } }, dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep workout") } })
         if (confirmDraft) AlertDialog(onDismissRequest = { confirmDraft = false }, title = { Text("Leave the routine editor?") }, text = { Text("Unsaved edits will be discarded.") },
-            confirmButton = { TextButton(onClick = { draftText = ""; screen = "Plans"; confirmDraft = false }) { Text("Discard edits") } }, dismissButton = { TextButton(onClick = { confirmDraft = false }) { Text("Keep editing") } })
-        restore?.let { backup -> AlertDialog(onDismissRequest = { vm.restorePreview.value = null }, title = { Text("Replace local data?") },
-            text = { Text("Verified backup: ${backup.workouts.size} workouts, ${backup.routines.size} routines, ${backup.customExercises.size} custom exercises. Replaces current data and stops the rest timer. This cannot be undone.") },
-            confirmButton = { TextButton(enabled = !busy, onClick = { vm.restore { draftText = ""; screen = "Workout" } }) { Text("Replace data") } }, dismissButton = { TextButton(onClick = { vm.restorePreview.value = null }) { Text("Cancel") } }) }
+            confirmButton = { TextButton(onClick = { vm.setRoutineDraft(null); vm.navigate("Plans"); confirmDraft = false }) { Text("Discard edits") } }, dismissButton = { TextButton(onClick = { confirmDraft = false }) { Text("Keep editing") } })
+        val restoreBackup = when (val state = restore) {
+            RestoreState.Closed -> null
+            is RestoreState.Preview -> state.backup
+            is RestoreState.Applying -> state.backup
+        }
+        restoreBackup?.let { backup ->
+            val applying = restore is RestoreState.Applying
+            AlertDialog(onDismissRequest = vm::cancelRestore,
+                properties = DialogProperties(dismissOnBackPress = !applying, dismissOnClickOutside = !applying),
+                title = { Text(if (applying) "Restoring backup" else "Replace local data?") },
+                text = {
+                    if (applying) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("Replacing local data. Please wait until restoration finishes.")
+                    } else Text("Verified backup: ${backup.workouts.size} workouts, ${backup.routines.size} routines, ${backup.customExercises.size} custom exercises. Replaces current data and stops the rest timer. This cannot be undone.")
+                },
+                confirmButton = { TextButton(enabled = !busy && !applying, onClick = vm::confirmRestore) { Text(if (applying) "Restoring…" else "Replace data") } },
+                dismissButton = { TextButton(enabled = !applying, onClick = vm::cancelRestore) { Text("Cancel") } })
+        }
     }
 }
 
